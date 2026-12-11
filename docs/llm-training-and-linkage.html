@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Training and Linkage</title>
+<style>
+  body { font-family: Georgia, serif; max-width: 860px; margin: 2rem auto; padding: 0 16px; line-height: 1.5; color: #222; background: #fff; }
+  table { border-collapse: collapse; width: 100%; margin: 0.75rem 0 1.25rem; font-size: 0.92em; }
+  th, td { border: 1px solid #999; padding: 6px 8px; vertical-align: top; text-align: left; }
+  th { background: #f0ece6; }
+  .note { color: #555; font-style: italic; }
+</style>
+</head>
+<body>
+
+<h1>LLM Training and Linkage: the JoyousChat prompt framework</h1>
+
+<p>This section describes how JoyousChat decides what each journaling prompt should ask, how the AI model (Claude) is instructed to write it, and how prompts are linked to each user's onboarding answers. It starts from the initial idea, explains how and why each part of the design changed, and ends with the final framework and the literature behind it.</p>
+
+<p class="note">Status: draft for review. Items marked "to decide" still need a decision. Citations marked † were confirmed by title, authors and journal, but the specific detail attributed to them should be checked against the full text before submission.</p>
+
+<!-- ===================================================== -->
+<h2>1. The initial idea</h2>
+
+<p>The starting proposal for the prompt system was:</p>
+<ul>
+  <li><strong>A 60-day list per user.</strong> After onboarding, the AI creates a list of prompts for 60 days, combining the answers from Section 2 (Q4 focus areas and Q5 journaling goals) so that prompts alternate between topics and practices. For example, a user who chose "Stress, mood and emotional wellbeing" and "Work, study, or career" (Q4) and "Identify and reframe unhelpful or negative ways of viewing situations" and "Feel more hopeful about my future" (Q5) would receive work + reframing, work + future optimism, stress + reframing, wellbeing + future optimism, and so on. Every prompt must still differ in the kind of context it asks the user to reflect on.</li>
+  <li><strong>Stored and crossed off.</strong> The list is stored in the database for that user, sent one prompt at a time on the user's schedule, and each used prompt is crossed off so it is never repeated.</li>
+  <li><strong>Ground rules for difficulty.</strong> Prompts in the first 15 days match the level set in the questionnaire (short for beginners, medium for intermediate users, in-depth for advanced users), with a 15% increase in difficulty from day 15. Progression must be gradual, letting the user get used to each level, with the final goal of bringing the user to an advanced level by day 60 and building a journaling habit.</li>
+  <li><strong>Day-30 check-in.</strong> The user is invited (with an option to skip) to review the difficulty of their prompts, their focus (Q4 and Q5) and their timing. If the focus changes, the second half of the list is updated.</li>
+  <li><strong>Private responses.</strong> Responses are stored but accessible only to the user.</li>
+  <li><strong>Email reminders</strong> on the user's chosen days, with one follow-up if they have not journaled within 3 hours.</li>
+</ul>
+
+<p>Two further requirements were added during the design:</p>
+<ul>
+  <li><strong>Prompts must teach, in order.</strong> Prompts cannot be a series of "how do you feel" questions. Like a curriculum, they must progress in a meaningful order within every topic. For example, someone working on a new habit should be guided through stating the goal, planning, handling obstacles, motivation, accountability, and reviewing what worked.</li>
+  <li><strong>The AI must never read journal entries.</strong> Claude must never read, access, or respond to anything a user writes. This safeguard cannot be crossed. Progression therefore has to assume that the user answered every prompt.</li>
+</ul>
+
+<!-- ===================================================== -->
+<h2>2. From idea to framework: decisions and reasoning</h2>
+
+<p>Each decision below follows the same pattern: what the initial idea was, what problem appeared, what was decided, which theory supports it, and what else was considered.</p>
+
+<h3>Decision 1: Two layers, the habit and the topic</h3>
+<p><strong>Problem.</strong> The app has one underlying purpose, to make journaling a lasting habit, but users choose their own topics in Q4 and Q5. Treating these as the same thing risks two failures: prompts that are all about "habits" (which most users did not ask for), or prompts that cover the chosen topics but never build the habit.</p>
+<p><strong>Decision.</strong> The framework separates two layers:</p>
+<ul>
+  <li><strong>The habit layer</strong> is the same for everyone. It is <em>how</em> the person journals: the anchor and reminders, how much support each prompt gives, how much effort it invites, how deep it asks them to go, and the pace at which all of these change over 60 prompts. The user never sees it as a topic. They experience it as prompts that slowly ask a little more of them.</li>
+  <li><strong>The content layer</strong> is personal. It is <em>what</em> each prompt is about: the life area from Q4, the journaling practice (taxonomy category) from Q5, and a specific situation within that area.</li>
+</ul>
+<p>The one place the layers meet in content is the goal "Reach a goal or stick to a new habit". For those users, a habit is also the topic, but it is <em>their</em> chosen habit, not the journaling habit.</p>
+<p><strong>Theory.</strong> Habits form through repeating a behaviour in a consistent context until it becomes automatic. In Lally et al. (2010), automaticity took a median of 66 days to plateau, with a wide range across people (18 to an estimated 254 days). The habit layer is designed to support that repetition. The content layer keeps each repetition meaningful.</p>
+
+<h3>Decision 2: A stored plan of 60 prompts, counted in prompts rather than days</h3>
+<p><strong>Initial idea.</strong> A list for 60 days.</p>
+<p><strong>Problem.</strong> Section 3 of the questionnaire lets users choose to journal every day, every other day, or three days a week. A plan counted in days would give a three-days-a-week user only about 26 prompts, and their progression would depend on the calendar rather than on how much they have actually practised.</p>
+<p><strong>Decision.</strong> The plan is <strong>60 prompts</strong>. All progression (depth, support, effort) is tied to the prompt's position in the plan, so every user moves at the same pace per prompt. Calendar time varies with the chosen frequency (see section 3.4).</p>
+<p><strong>Theory.</strong> Habit strength builds through repetitions of the behaviour in its context (Lally et al., 2010), so the number of journaling sessions is a better measure of progress than the number of days passed. Lally et al. also note that the level of consistency needed for a habit to form is not yet known, which is why the framework reports calendar ranges rather than one fixed number of days.</p>
+
+<h3>Decision 3: Variety beyond focus area x goal</h3>
+<p><strong>Initial idea.</strong> Combine Q4 and Q5 answers so prompts alternate.</p>
+<p><strong>Problem.</strong> Combinations alone run out quickly. A user with two focus areas and two goals has only four combinations, so each one would be used about 15 times in 60 prompts. The model would then tend to write the same prompt in different words ("think of a stressful work moment and see it differently").</p>
+<p><strong>Decision.</strong> Each prompt is defined by four things, and the code assigns them before the model writes anything:</p>
+<ol>
+  <li>the <strong>learning-path step</strong> (what the prompt teaches; section 3.5),</li>
+  <li>the <strong>focus area</strong> (Q4),</li>
+  <li>a <strong>situation</strong> within that area (section 3.7),</li>
+  <li>the <strong>depth level, support and effort</strong> for that position in the plan.</li>
+</ol>
+<p>Because every step in a learning path has its own purpose, two prompts cannot share the same step, area and situation. A similarity check against all earlier prompts in the plan is kept as a safety net (section 3.10).</p>
+
+<h3>Decision 4: Learning paths built from each practice's actual method</h3>
+<p><strong>Initial idea.</strong> Prompts should teach in order, for example describing a situation and its feelings first, then causes, triggers, what helps, and finally a strategy.</p>
+<p><strong>Decision.</strong> Each Q5 category gets a <strong>learning path</strong>: an ordered set of steps taken from the established method of that practice, not invented for the app. For example, the Cognitive Reframing path follows the columns of the CBT thought record (Greenberger &amp; Padesky, 2016), and the Self Compassion path follows Neff's three components (Neff, 2003). The paths are in section 3.5, each with its source.</p>
+<p><strong>Consideration.</strong> Using each practice's own method means the steps already have evidence and an internal logic behind them, and the order of the prompts can be explained and defended.</p>
+
+<h3>Decision 5: One depth scale shared by all categories (Gibbs + Bloom + reflection)</h3>
+<p><strong>Problem.</strong> "The same pace across all categories" only means something if level 3 in Gratitude is as demanding as level 3 in Reframing. The categories need a common scale.</p>
+<p><strong>Decision.</strong> A six-level depth scale built from Gibbs' reflective cycle (Gibbs, 1988) and Bloom's revised taxonomy (Krathwohl, 2002), with a final reflection level added (section 3.1). Every category's learning path is mapped onto these six levels.</p>
+<p><strong>Theory and reasoning.</strong></p>
+<ul>
+  <li>Gibbs' cycle (description, feelings, evaluation, analysis, conclusion, action plan) was designed to slow reflection down so people do not jump to conclusions. That is exactly the progression wanted from early to later prompts.</li>
+  <li>Bloom's revised taxonomy orders thinking from less to more complex (remember, understand, apply, analyse, evaluate, create; Krathwohl, 2002). That gives the levels a cognitive basis.</li>
+  <li>The two models differ in one place: Gibbs places "evaluation" before "analysis", Bloom places "analyse" before "evaluate". In Gibbs, evaluation is a simple judgment of what went well or badly, so it is merged into level 2 with feelings. Bloom's "apply" is placed at the end, because in journaling a person can only apply a strategy after they have created it.</li>
+  <li>Gibbs presented the cycle as continuous, so the added sixth level ("apply and reflect") starts the next loop at a higher level. This is also a spiral curriculum, in which topics are revisited at increasing complexity (Bruner, 1960): each category comes back at a higher level, in a new situation each time.</li>
+</ul>
+
+<h3>Decision 6: "15% harder" becomes three dials, and time is invited, not measured</h3>
+<p><strong>Initial idea.</strong> Short, medium or in-depth prompts by level, with a 15% increase from day 15.</p>
+<p><strong>Problems.</strong></p>
+<ul>
+  <li>"15% harder" needs a definition of difficulty before it can be applied.</li>
+  <li>If a beginner prompt asks roughly 30% as much as an advanced one, a 15% increase every 15 days only reaches about 46% by day 60 (0.30 x 1.15<sup>3</sup>), so beginners would never reach the advanced level.</li>
+  <li>Time spent journaling cannot be measured, and a harder prompt may still get a short answer. Depth is not the same as length.</li>
+</ul>
+<p><strong>Decision.</strong> Difficulty is split into three dials, each with its own theory, all moving at the same pace for every user:</p>
+<ol>
+  <li><strong>Depth</strong>: how far up the six-level scale the prompt asks the person to go (section 3.1).</li>
+  <li><strong>Support (scaffolding)</strong>: how much help the prompt gives, such as sentence starters, examples and sub-questions, which is gradually removed (section 3.2). Scaffolding is help that lets a learner do what they could not yet do alone, given while it is needed and reduced as skill grows (Wood, Bruner &amp; Ross, 1976).</li>
+  <li><strong>Invited effort</strong>: how much the prompt asks for (number of parts, a suggested time, a request for detail), starting from the session length chosen in the questionnaire (section 3.3). This is an invitation written into the prompt. The app never measures time and never adjusts to how much someone writes.</li>
+</ol>
+<p><strong>Rule: change one dial at a time.</strong> A prompt never becomes deeper and loses support at the same moment. Depth rises at the start of each 10-prompt block, and support is reduced halfway through a block. This follows cognitive load theory, which shows that learning suffers when a task places too much load on working memory at once (Sweller, 1988).</p>
+<p>The "advanced by day 60" goal is met by placing levels so that a beginner reaches the top depth level at prompt 51 (section 3.4).</p>
+
+<h3>Decision 7: The same pace for everyone, with different starting points</h3>
+<p><strong>Decision.</strong> One depth level per 10 prompts. The 10 prompts within a level are the settling-in period the initial idea asked for. Q1 (journaling experience) sets the starting level and starting support, but never the speed. Users who finish the top level early move into <strong>Integration</strong> (section 3.8), which stays within the focus areas and goals they chose in the questionnaire.</p>
+
+<h3>Decision 8: The AI never reads entries, so progression assumes every prompt was answered</h3>
+<p><strong>Decision.</strong> Only questionnaire answers and the app's own earlier prompts are ever sent to the model. Prompts build on earlier <em>prompts</em> ("think back to the goal you named at the start") and never on earlier <em>answers</em>. Each later step includes a short catch-up line (for example, "if you haven't picked a goal yet, choose one small one now") so it still works for someone who skipped a step. The user's own earlier entries can be shown back to them on screen, without any AI involvement.</p>
+<p><strong>Consideration.</strong> This protects the privacy of journal content, which is a core promise of the app, and it means the whole plan can be written in advance because nothing depends on what the user writes.</p>
+
+<h3>Decision 9: The check-in at the halfway point</h3>
+<p><strong>Initial idea.</strong> A check-in at day 30, which can be skipped, covering difficulty, focus and timing, with the second half of the list updated if focus changes.</p>
+<p><strong>Decision.</strong> The check-in happens after prompt 30, which is day 30 for daily users and later for others, so it always falls at the halfway point of the plan. It asks about difficulty, Q4, Q5, frequency, the anchor and session length. Prompts 31 to 60 that have not been used are marked "replaced" (kept for the record, not deleted) and rewritten from the new answers. A category added at the check-in <strong>starts at its first step</strong> and then climbs at the same pace as everything else.</p>
+
+<h3>Decision 10: Savoring and habit review</h3>
+<ul>
+  <li><strong>Positive Affect and Savoring</strong> is not a Q5 option. It is included as its own prompt at the end of each 10-prompt block (positions 10, 20, 30, 40 and 50), so each step up in depth is preceded by an easy, positive prompt. Positive emotions broaden thinking and build lasting personal resources (Fredrickson, 2001), and savoring is the deliberate attending to and enhancing of positive experiences (Bryant &amp; Veroff, 2007).</li>
+  <li><strong>Progress and Habit Review</strong> is not about journaling itself. It appears only in the "Reach a goal or stick to a new habit" path, as the review step for the habit the user chose. Monitoring goal progress improves goal attainment, especially when progress is written down (Harkin et al., 2016).</li>
+</ul>
+
+<h3>Decision 11: Safety as prompts get deeper</h3>
+<p>Writing about painful topics can be more upsetting in the moment than writing about goals (King, 2001), and the average benefits of expressive writing are small (Frattaroli, 2006). The framework therefore applies two rules:</p>
+<ol>
+  <li>Prompts never push toward traumatic experiences. Situations are everyday ones, and emotional steps ask about a recent, manageable moment.</li>
+  <li>From level 3 upward in emotionally focused paths (Emotional Processing, Cognitive Reframing, Self Compassion), each prompt offers an easier option, for example "if this feels like too much today, write about a smaller moment instead".</li>
+</ol>
+<p>Links to support services are not included yet. This is noted as an open item.</p>
+
+<h3>Decision 12: How the system is checked</h3>
+<p>Two automatic checks (section 3.10): one on every prompt when it is written, and one on every plan when it is created.</p>
+
+<!-- ===================================================== -->
+<h2>3. The framework</h2>
+
+<h3>3.1 The depth scale</h3>
+<table>
+  <tr><th>Level</th><th>Gibbs (1988)</th><th>Bloom revised (Krathwohl, 2002)</th><th>What the prompt asks the person to do</th></tr>
+  <tr><td>L1 Describe</td><td>Description</td><td>Remember</td><td>Say what happened, without judging yet.</td></tr>
+  <tr><td>L2 Feel and judge</td><td>Feelings + Evaluation</td><td>Understand</td><td>Name what they felt and thought, and what felt good or bad about it.</td></tr>
+  <tr><td>L3 Analyse</td><td>Analysis</td><td>Analyse</td><td>Make sense of it: causes, triggers, patterns.</td></tr>
+  <tr><td>L4 Conclude</td><td>Conclusion</td><td>Evaluate</td><td>Weigh it up: what it shows, what could be different.</td></tr>
+  <tr><td>L5 Plan</td><td>Action plan</td><td>Create</td><td>Build something new: a strategy, a plan, a new way of seeing it.</td></tr>
+  <tr><td>L6 Apply and reflect</td><td>Next cycle</td><td>Apply</td><td>Use it in a new situation, then look back at what changed.</td></tr>
+</table>
+
+<h3>3.2 Support (scaffolding)</h3>
+<table>
+  <tr><th>Support level</th><th>What the prompt includes</th><th>Starting point (Q1)</th></tr>
+  <tr><td>S4 Full</td><td>Sentence starters to complete, a short example, and small numbered parts</td><td>Brand new to journaling</td></tr>
+  <tr><td>S3 Guided</td><td>Two or three guiding sub-questions and one sentence starter</td><td>Tried before but never stuck with it</td></tr>
+  <tr><td>S2 Light</td><td>One main question and one hint</td><td>Journals regularly</td></tr>
+  <tr><td>S1 Open</td><td>The question only</td><td>Experienced journaler</td></tr>
+</table>
+<ul>
+  <li><strong>Q2 adjustment.</strong> Users who said they need a starting point, or that their thoughts feel jumbled, start one support level higher (maximum S4). Users who said naming feelings is hard also start one level higher, and emotion steps include a short list of feeling words, since putting feelings into words is itself regulating (Lieberman et al., 2007).</li>
+  <li><strong>Fading.</strong> Support drops one level at prompts 6, 16, 26 and so on (halfway through each depth block) until it reaches S1. The fading pace is the same for everyone. Only the starting point differs.</li>
+</ul>
+
+<h3>3.3 Invited effort</h3>
+<table>
+  <tr><th>Session length chosen (questionnaire)</th><th>Starting invitation</th></tr>
+  <tr><td>About 2 minutes</td><td>One part, "take about 2 minutes"</td></tr>
+  <tr><td>About 5 minutes</td><td>Two parts, "take about 5 minutes"</td></tr>
+  <tr><td>10 to 15 minutes</td><td>Three parts, "take 10 to 15 minutes", with a request for detail or examples</td></tr>
+</table>
+<p>The invitation moves up one row at prompts 21 and 41, up to the top row. Starting small and growing gradually follows the habit-formation principle of making a new behaviour easy before making it bigger. The halfway check-in asks again about session length, so users can slow this down.</p>
+
+<h3>3.4 Pace and starting points</h3>
+<p>Depth level at prompt <em>n</em> = starting level + one level for every 10 prompts completed, up to L6. After a full block at L6, the user moves into Integration.</p>
+<table>
+  <tr><th>Q1 answer</th><th>Starts at</th><th>Prompts 1-10</th><th>11-20</th><th>21-30</th><th>31-40</th><th>41-50</th><th>51-60</th></tr>
+  <tr><td>Brand new / tried but never stuck</td><td>L1, S4 or S3</td><td>L1</td><td>L2</td><td>L3</td><td>L4</td><td>L5</td><td>L6</td></tr>
+  <tr><td>Journals regularly</td><td>L2, S2</td><td>L2</td><td>L3</td><td>L4</td><td>L5</td><td>L6</td><td>Integration</td></tr>
+  <tr><td>Experienced</td><td>L3, S1</td><td>L3</td><td>L4</td><td>L5</td><td>L6</td><td>Integration</td><td>Integration</td></tr>
+</table>
+<p><strong>Calendar boundaries.</strong> Because progression is counted in prompts, calendar time depends on the frequency chosen in Section 3. The table shows when each user reaches the top depth level (L6) if they journal on every scheduled day. Missed days push these dates later, so these are the fastest possible dates.</p>
+<table>
+  <tr><th>Starting point</th><th>Reaches L6 at prompt</th><th>Every day</th><th>Every other day</th><th>Three days a week</th></tr>
+  <tr><td>L1 (new / tried)</td><td>51</td><td>day 51</td><td>about day 101</td><td>about week 17</td></tr>
+  <tr><td>L2 (regular)</td><td>41</td><td>day 41</td><td>about day 81</td><td>about week 14</td></tr>
+  <tr><td>L3 (experienced)</td><td>31</td><td>day 31</td><td>about day 61</td><td>about week 11</td></tr>
+</table>
+<p>The whole plan of 60 prompts takes about 60 days for daily users, about 4 months for every-other-day users, and about 20 weeks for three-days-a-week users.</p>
+
+<h3>3.5 Learning paths for each Q5 category</h3>
+<p>Each path lists the step at each depth level, the method it comes from, and what the prompt asks. Within a 10-prompt block, a category typically appears about three times (when the user chose three goals), each time in a different focus area and situation.</p>
+
+<h4>Cognitive Reframing</h4>
+<p><em>Method:</em> the CBT thought record. The seven-column version (Padesky, 1983; Greenberger &amp; Padesky, 2016) moves through situation, emotions, automatic thought, evidence for, evidence against, balanced thought, and re-rating the emotion. Behavioural experiments then test a new belief in real life (Bennett-Levy et al., 2004).</p>
+<table>
+  <tr><th>Level</th><th>Step (thought record column)</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Situation</td><td>Describe a recent moment that upset them: who, what, when, where.</td></tr>
+  <tr><td>L2</td><td>Emotions</td><td>Name each emotion and rate how strong it was (0-100).</td></tr>
+  <tr><td>L3</td><td>Automatic thoughts</td><td>Write down what went through their mind, find the thought that carried the most emotion (the "hot thought"), and notice whether it follows a common thinking trap such as all-or-nothing thinking or mind-reading (Beck et al., 1979).</td></tr>
+  <tr><td>L4</td><td>Evidence for and against</td><td>List facts that support the hot thought and facts that do not.</td></tr>
+  <tr><td>L5</td><td>Balanced thought and re-rating</td><td>Write a fairer, more balanced thought that takes all the evidence into account, then re-rate the emotion.</td></tr>
+  <tr><td>L6</td><td>Behavioural experiment and review</td><td>Plan a small real-life test of the balanced thought in a new situation, then look back on what happened and what they learned.</td></tr>
+</table>
+
+<h4>Emotional Processing</h4>
+<p><em>Method:</em> expressive writing (Pennebaker, 1997), affect labeling (Lieberman et al., 2007), the process model of emotion regulation (Gross, 1998), and the emotion-processing principles of emotion-focused therapy: awareness, expression, regulation, reflection and transformation (Greenberg, 2004 †).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Expression</td><td>Write openly about a recent experience that stirred them up.</td></tr>
+  <tr><td>L2</td><td>Awareness and labeling</td><td>Name the feelings as precisely as they can ("frustrated" or "let down" rather than just "bad").</td></tr>
+  <tr><td>L3</td><td>Appraisal</td><td>Explore what about the situation, and how they read it, created the feeling, and where they noticed it in their body.</td></tr>
+  <tr><td>L4</td><td>Reflection and meaning</td><td>Consider what the feeling tells them about what they need or care about. In studies of expressive writing, more use of cognitive words such as "because" and "realise" predicted better health outcomes (Pennebaker, Mayne &amp; Francis, 1997).</td></tr>
+  <tr><td>L5</td><td>Regulation strategy</td><td>Choose what helps, drawing on the five points where emotions can be regulated: choosing or changing the situation, shifting attention, seeing it differently, or changing the response (Gross, 1998).</td></tr>
+  <tr><td>L6</td><td>Transformation</td><td>Use the strategy the next time the feeling comes up, then reflect on what changed.</td></tr>
+</table>
+
+<h4>Self Compassion</h4>
+<p><em>Method:</em> Neff's three components of self-compassion: mindfulness rather than over-identification, common humanity rather than isolation, and self-kindness rather than self-judgment (Neff, 2003), taught as practices in the Mindful Self-Compassion programme (Neff &amp; Germer, 2013).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>The hard moment</td><td>Describe a recent mistake, setback or difficult moment, factually.</td></tr>
+  <tr><td>L2</td><td>Mindfulness</td><td>Name what they felt in a balanced way, neither brushing it aside nor getting lost in it.</td></tr>
+  <tr><td>L3</td><td>The self-critical voice</td><td>Notice what they said to themselves about it, and whether that voice is a familiar pattern.</td></tr>
+  <tr><td>L4</td><td>Common humanity</td><td>Consider how this is part of being human: who else might feel this way, and whether their self-talk was fair.</td></tr>
+  <tr><td>L5</td><td>Self-kindness</td><td>Write the words a caring friend would say to them, or a short compassionate letter to themselves.</td></tr>
+  <tr><td>L6</td><td>Apply and reflect</td><td>Use their kind words in a new hard moment and reflect on how it changed their response. Self-compassion helps people acknowledge their part in negative events without being overwhelmed by them (Leary et al., 2007).</td></tr>
+</table>
+
+<h4>Gratitude</h4>
+<p><em>Method:</em> counting blessings (Emmons &amp; McCullough, 2003), the gratitude exercises tested by Seligman et al. (2005 †; "three good things" asks why each good thing happened, and the "gratitude visit" is a letter to someone the person never properly thanked), and mental subtraction (Koo et al., 2008).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Counting blessings</td><td>List a few things, big or small, they are grateful for.</td></tr>
+  <tr><td>L2</td><td>Feeling it</td><td>Choose one and describe it in detail, including how it felt.</td></tr>
+  <tr><td>L3</td><td>Why it happened</td><td>Explore why it happened and who or what made it possible.</td></tr>
+  <tr><td>L4</td><td>Mental subtraction</td><td>Imagine their life without it and consider what that shows about what matters to them. Imagining a good thing's absence raised positive feelings more than thinking about its presence (Koo et al., 2008).</td></tr>
+  <tr><td>L5</td><td>Gratitude letter</td><td>Write a letter of thanks to someone, whether or not they send it.</td></tr>
+  <tr><td>L6</td><td>Gratitude in difficulty</td><td>Find something to be grateful for within a hard situation, and reflect on how noticing the good has changed for them.</td></tr>
+</table>
+
+<h4>Goal Setting and Planning ("Reach a goal or stick to a new habit")</h4>
+<p><em>Method:</em> WOOP / mental contrasting with implementation intentions: Wish, Outcome, Obstacle, Plan (Oettingen &amp; Gollwitzer †), goal-setting theory (Locke &amp; Latham, 2002), implementation intentions (Gollwitzer &amp; Sheeran, 2006), and progress monitoring (Harkin et al., 2016).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Wish</td><td>Name the goal or habit and describe where they are with it now.</td></tr>
+  <tr><td>L2</td><td>Outcome</td><td>Imagine the best outcome and how it would feel, and why it matters to <em>them</em>. Goals pursued for one's own reasons are better sustained (Ryan &amp; Deci, 2000).</td></tr>
+  <tr><td>L3</td><td>Obstacle</td><td>Identify the main obstacle <em>within themselves</em> that could get in the way. Contrasting the wished-for future with present obstacles builds commitment to reachable goals.</td></tr>
+  <tr><td>L4</td><td>Make it specific</td><td>Turn the wish into a specific, challenging but attainable goal (Locke &amp; Latham, 2002) and decide whether they are committed to it.</td></tr>
+  <tr><td>L5</td><td>Plan</td><td>Write an if-then plan: "When [situation], I will [action]", linked to a cue, starting with a very small first version. Implementation intentions had a medium-to-large average effect on goal attainment (Gollwitzer &amp; Sheeran, 2006).</td></tr>
+  <tr><td>L6</td><td>Progress and Habit Review</td><td>Review progress on their chosen habit: what happened compared with the plan, what worked, what did not, and how to adjust. This step repeats in later cycles.</td></tr>
+</table>
+
+<h4>Motivation and Values</h4>
+<p><em>Method:</em> self-determination theory: autonomy, competence and relatedness (Ryan &amp; Deci, 2000), and values work from Acceptance and Commitment Therapy, where the gap between how important a value is and how consistently one lives by it is the focus of change (Wilson et al., 2010).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>A telling moment</td><td>Describe a recent moment when they felt energised, or drained.</td></tr>
+  <tr><td>L2</td><td>What mattered</td><td>Describe how it felt and what seemed to matter to them in that moment.</td></tr>
+  <tr><td>L3</td><td>Naming the value</td><td>Identify the value underneath, as a direction they care about (such as honesty or connection) rather than a goal to complete.</td></tr>
+  <tr><td>L4</td><td>Importance and consistency</td><td>Rate how important this value is to them and how consistently they have lived by it lately, and consider the gap.</td></tr>
+  <tr><td>L5</td><td>Committed action</td><td>Choose one action that moves them toward the value, and check that the reasons are their own.</td></tr>
+  <tr><td>L6</td><td>Apply and reflect</td><td>After acting, reflect on how it felt, and consider where else in their life this value could guide them.</td></tr>
+</table>
+
+<h4>Future Self and Optimism ("Feel more hopeful about my future")</h4>
+<p><em>Method:</em> the Best Possible Self exercise (King, 2001), hope theory: goals, pathways and agency (Snyder, 2002), and mental contrasting, so that the vision is paired with realistic obstacles.</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Where I am now</td><td>Describe where they are in this area of life today.</td></tr>
+  <tr><td>L2</td><td>Hopes and worries</td><td>Describe how they feel about the future in this area: what they hope for and what worries them.</td></tr>
+  <tr><td>L3</td><td>What is within reach</td><td>Separate what is within their influence from what is not.</td></tr>
+  <tr><td>L4</td><td>Best Possible Self</td><td>Imagine that everything has gone as well as it reasonably could and describe it, then choose the part that matters most. Writing about one's best possible future self improved well-being and was less upsetting than writing about trauma (King, 2001).</td></tr>
+  <tr><td>L5</td><td>Pathways and agency</td><td>Map more than one route toward that part, name a likely obstacle on each, and write down why they believe they can do it (Snyder, 2002).</td></tr>
+  <tr><td>L6</td><td>Take a step and update</td><td>Take one step, reflect on it, and update the picture of their future.</td></tr>
+</table>
+
+<h4>Reflective Self Discovery ("Understand myself better")</h4>
+<p><em>Method:</em> the distinction between self-reflection and insight (Grant, Franklin &amp; Langford, 2002 †): reflecting on oneself does not by itself produce useful insight, so the path moves deliberately from noticing to understanding. It also draws on narrative identity, the evolving life story that links the remembered past with an imagined future (McAdams &amp; McLean, 2013).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>A revealing moment</td><td>Describe a recent choice or moment that felt very "like me", or "not like me".</td></tr>
+  <tr><td>L2</td><td>What it suggests</td><td>Describe how it felt and what it might say about them.</td></tr>
+  <tr><td>L3</td><td>Patterns</td><td>Look for patterns across situations: recurring reactions, strengths they keep using.</td></tr>
+  <tr><td>L4</td><td>Insight</td><td>Name something they now understand about themselves that they did not before, and decide what they want to keep.</td></tr>
+  <tr><td>L5</td><td>Life story</td><td>Write about a turning point and what it led to, as a chapter of their story.</td></tr>
+  <tr><td>L6</td><td>Experiment and reflect</td><td>Try a small action based on that insight, then reflect on how their understanding of themselves has changed.</td></tr>
+</table>
+
+<h4>Creative Writing ("Express myself creatively and have fun")</h4>
+<p><em>Method:</em> Mazza's RES model of poetry therapy, with its expressive/creative and symbolic/ceremonial modes (Mazza, 2003; note that the model is widely used but has not been tested empirically), and self-distancing: reflecting on an experience from a step back, for example in the third person, which reduces distress compared with an immersed perspective (Kross &amp; Ayduk, 2011).</p>
+<table>
+  <tr><th>Level</th><th>Step</th><th>The prompt asks the person to...</th></tr>
+  <tr><td>L1</td><td>Scene</td><td>Describe a moment from their day using the five senses.</td></tr>
+  <tr><td>L2</td><td>Image</td><td>Express a feeling from it as a metaphor, colour or image.</td></tr>
+  <tr><td>L3</td><td>Another perspective</td><td>Rewrite the moment in the third person, or through someone else's eyes.</td></tr>
+  <tr><td>L4</td><td>Another ending</td><td>Write an alternative ending and consider which version feels truer, and why.</td></tr>
+  <tr><td>L5</td><td>A complete piece</td><td>Create a short poem, story or letter about something that matters to them.</td></tr>
+  <tr><td>L6</td><td>Meaning and ritual</td><td>Look back at a piece they wrote earlier, consider what it means to them now, and mark it with a small closing ritual or title.</td></tr>
+</table>
+
+<h3>3.6 App-driven prompts</h3>
+<ul>
+  <li><strong>Savoring</strong>: at positions 10, 20, 30, 40 and 50. The time focus changes across the plan: the present moment first, then savoring a good memory, then looking forward to something. This draws on Bryant and Veroff's (2007 †) treatment of savoring the past, present and future. Each savoring prompt is in one of the user's focus areas.</li>
+  <li><strong>Progress and Habit Review</strong>: only in the Goal Setting path (L6 and later cycles), always about the user's own chosen habit.</li>
+</ul>
+
+<h3>3.7 Situations for each focus area</h3>
+<p>Situations are everyday contexts that keep prompts in the same area from repeating. They are deliberately ordinary, to avoid steering users toward traumatic material (Decision 11). At higher depth levels a prompt may ask the user to look <em>across</em> several situations for patterns.</p>
+<table>
+  <tr><th>Focus area (Q4)</th><th>Situations</th></tr>
+  <tr><td>Stress, mood and emotional wellbeing</td><td>a stressful moment; a low or flat day; a calm or content moment; something that set off a strong reaction; how my body felt; a worry about what's ahead</td></tr>
+  <tr><td>Relationships, family and friends</td><td>a conversation that stayed with me; a disagreement or tension; someone I appreciate; feeling left out or disconnected; a boundary; supporting someone else</td></tr>
+  <tr><td>Work, study, or career</td><td>a deadline or heavy workload; a colleague, classmate or manager; a decision I need to make; feedback I received; a success; where my work or studies are heading</td></tr>
+  <tr><td>Physical health and daily routines</td><td>sleep; movement; food and energy; my morning or evening routine; rest and recovery; screen time</td></tr>
+  <tr><td>Personal growth and getting to know myself</td><td>a strength I used; a fear or doubt; a value I acted on, or didn't; a recent change; a skill I'm learning; who I'm becoming</td></tr>
+  <tr><td>Something else (user's own words)</td><td>When the plan is created, the model proposes five everyday situations from the user's own description of the area. Only the questionnaire text is used.</td></tr>
+</table>
+<p class="note">To decide: these situation lists are a first draft for review.</p>
+
+<h3>3.8 Integration (after the top level)</h3>
+<p>Users who complete a full block at L6 before prompt 60 (regular and experienced journalers) move into Integration. It is not harder. It joins things up and gives the user more ownership, always within the focus areas and goals they chose in the questionnaire:</p>
+<ul>
+  <li><strong>Connecting goals</strong>: using one practice inside another, for example applying a reframing strategy with self-compassion.</li>
+  <li><strong>Connecting areas</strong>: "Does the pattern you noticed at work show up in your relationships?"</li>
+  <li><strong>Explaining it to someone</strong>: describing what they have learned as if teaching a friend.</li>
+  <li><strong>Writing their own prompt</strong>: the user writes the prompt they need today, then answers it.</li>
+  <li><strong>Looking back over the whole journey</strong>: who they are now compared with the start.</li>
+</ul>
+<p><em>Theory:</em> the self-reflection phase of self-regulated learning, in which learners evaluate their own progress and feed it into the next cycle (Zimmerman, 2002); autonomy (Ryan &amp; Deci, 2000); and transfer of what was learned to new contexts.</p>
+
+<h3>3.9 The halfway check-in</h3>
+<ul>
+  <li>Offered after prompt 30, and can be skipped. If skipped, the plan continues unchanged.</li>
+  <li>Asks about difficulty, focus areas (Q4), goals (Q5), frequency, the anchor and session length.</li>
+  <li>The new answers are saved as a new record. Prompts 1-30 stay linked to the original answers. Unused prompts 31-60 are marked "replaced" and rewritten from the new answers.</li>
+  <li>Categories the user keeps continue at their current level. A newly added category starts at L1 and climbs one level per 10 prompts, reaching about L3 by prompt 60. Removed categories stop.</li>
+  <li>If the user says the prompts are too hard, support and invited effort can be eased. The depth pace itself does not change.</li>
+</ul>
+
+<h3>3.10 How the system is checked</h3>
+<p><strong>Check 1: every prompt, when it is written.</strong> A separate model call sees only the new prompt and its specification (category, step, depth level, support level, effort, focus area, situation), never any journal entry. It checks that the prompt:</p>
+<ul>
+  <li>does what its learning-path step requires, at the right depth;</li>
+  <li>gives the right amount of support and invites the right effort;</li>
+  <li>is about the assigned focus area and situation;</li>
+  <li>follows the safety rules (no pushing toward trauma; an easier option where required);</li>
+  <li>is not too similar to any earlier prompt in the plan.</li>
+</ul>
+<p>A prompt that fails is rewritten (up to three attempts), and if it still fails it is flagged for review.</p>
+<p><strong>Check 2: every plan, when it is created</strong>, is checked by code:</p>
+<ul>
+  <li>depth follows the pace for the user's starting point and never goes down;</li>
+  <li>support fades on schedule and never changes in the same prompt as depth;</li>
+  <li>the same category never appears twice in a row (when the user chose more than one);</li>
+  <li>no step, focus area and situation combination repeats;</li>
+  <li>savoring prompts are at positions 10, 20, 30, 40 and 50;</li>
+  <li>a category added at the check-in starts at L1.</li>
+</ul>
+
+<h3>3.11 Linking prompts to questionnaire answers</h3>
+<p>Every completed questionnaire is stored as its own record with an ID. Each user has one active plan of 60 prompts. Every prompt in the plan stores the ID of the questionnaire answers it was written from, its position, its category, step, depth level, support level, focus area and situation, the prompt text, and a status (upcoming, delivered or replaced). When a prompt is delivered it is linked to the journal entry it became. This makes it possible to answer, for any prompt, "which answers produced this?", and for any set of answers, "which prompts came from them?". That is useful for evaluating how plans change after the halfway check-in. Only one plan per user can be active at a time, and the database enforces this.</p>
+
+<!-- ===================================================== -->
+<h2>4. Measuring whether the app works</h2>
+<p>Word count and time spent writing were considered as success measures and are <strong>not recommended</strong> as the main ones. They measure how much someone writes, not whether a habit is forming or whether writing helps. Research on expressive writing points to the <em>kind</em> of words people use rather than the amount (Pennebaker, Mayne &amp; Francis, 1997). Analysing word types would require processing journal content, which conflicts with the privacy safeguard.</p>
+<p>Proposed measures, none of which require reading entries:</p>
+<ul>
+  <li><strong>Habit strength</strong>: the four-item Self-Report Behavioural Automaticity Index (Gardner et al., 2012), asked about journaling at onboarding, at the halfway check-in and at prompt 60.</li>
+  <li><strong>Consistency</strong>: the share of scheduled sessions on which the user wrote anything (a yes/no flag), and how many users reach prompt 60.</li>
+  <li><strong>Prompt fit</strong>: the difficulty rating from the halfway check-in.</li>
+</ul>
+<p class="note">To decide: whether to add the habit-strength questions to onboarding and the check-in.</p>
+
+<!-- ===================================================== -->
+<h2>5. Open items</h2>
+<ul>
+  <li>Review and approve the situation lists (3.7).</li>
+  <li>Decide on the habit-strength measure (section 4).</li>
+  <li>Support resources for the safety rules (Decision 11): not yet available.</li>
+  <li>Check the details of citations marked † against their full texts.</li>
+</ul>
+
+<!-- ===================================================== -->
+<h2>6. References</h2>
+<ul>
+  <li>Beck, A. T., Rush, A. J., Shaw, B. F., &amp; Emery, G. (1979). <em>Cognitive therapy of depression</em>. Guilford Press. †</li>
+  <li>Bennett-Levy, J., Butler, G., Fennell, M., Hackmann, A., Mueller, M., &amp; Westbrook, D. (Eds.). (2004). <em>Oxford guide to behavioural experiments in cognitive therapy</em>. Oxford University Press.</li>
+  <li>Bruner, J. S. (1960). <em>The process of education</em>. Harvard University Press.</li>
+  <li>Bryant, F. B., &amp; Veroff, J. (2007). <em>Savoring: A new model of positive experience</em>. Lawrence Erlbaum Associates. †</li>
+  <li>Emmons, R. A., &amp; McCullough, M. E. (2003). Counting blessings versus burdens: An experimental investigation of gratitude and subjective well-being in daily life. <em>Journal of Personality and Social Psychology, 84</em>(2), 377–389.</li>
+  <li>Frattaroli, J. (2006). Experimental disclosure and its moderators: A meta-analysis. <em>Psychological Bulletin, 132</em>(6), 823–865.</li>
+  <li>Fredrickson, B. L. (2001). The role of positive emotions in positive psychology: The broaden-and-build theory of positive emotions. <em>American Psychologist, 56</em>(3), 218–226.</li>
+  <li>Gardner, B., Abraham, C., Lally, P., &amp; de Bruijn, G.-J. (2012). Towards parsimony in habit measurement: Testing the convergent and predictive validity of an automaticity subscale of the Self-Report Habit Index. <em>International Journal of Behavioral Nutrition and Physical Activity, 9</em>, 102.</li>
+  <li>Gibbs, G. (1988). <em>Learning by doing: A guide to teaching and learning methods</em>. Further Education Unit, Oxford Polytechnic. †</li>
+  <li>Gollwitzer, P. M., &amp; Sheeran, P. (2006). Implementation intentions and goal achievement: A meta-analysis of effects and processes. <em>Advances in Experimental Social Psychology, 38</em>, 69–119.</li>
+  <li>Grant, A. M., Franklin, J., &amp; Langford, P. (2002). The Self-Reflection and Insight Scale: A new measure of private self-consciousness. <em>Social Behavior and Personality, 30</em>(8), 821–835. †</li>
+  <li>Greenberg, L. S. (2004). Emotion-focused therapy. <em>Clinical Psychology &amp; Psychotherapy, 11</em>(1), 3–16. †</li>
+  <li>Greenberger, D., &amp; Padesky, C. A. (2016). <em>Mind over mood: Change how you feel by changing the way you think</em> (2nd ed.). Guilford Press.</li>
+  <li>Gross, J. J. (1998). The emerging field of emotion regulation: An integrative review. <em>Review of General Psychology, 2</em>(3), 271–299. †</li>
+  <li>Harkin, B., Webb, T. L., Chang, B. P. I., Prestwich, A., Conner, M., Kellar, I., Benn, Y., &amp; Sheeran, P. (2016). Does monitoring goal progress promote goal attainment? A meta-analysis of the experimental evidence. <em>Psychological Bulletin, 142</em>(2), 198–229.</li>
+  <li>King, L. A. (2001). The health benefits of writing about life goals. <em>Personality and Social Psychology Bulletin, 27</em>(7), 798–807.</li>
+  <li>Koo, M., Algoe, S. B., Wilson, T. D., &amp; Gilbert, D. T. (2008). It's a wonderful life: Mentally subtracting positive events improves people's affective states, contrary to their affective forecasts. <em>Journal of Personality and Social Psychology, 95</em>(5), 1217–1224.</li>
+  <li>Krathwohl, D. R. (2002). A revision of Bloom's taxonomy: An overview. <em>Theory Into Practice, 41</em>(4), 212–218.</li>
+  <li>Kross, E., &amp; Ayduk, O. (2011). Making meaning out of negative experiences by self-distancing. <em>Current Directions in Psychological Science, 20</em>(3), 187–191. †</li>
+  <li>Lally, P., van Jaarsveld, C. H. M., Potts, H. W. W., &amp; Wardle, J. (2010). How are habits formed: Modelling habit formation in the real world. <em>European Journal of Social Psychology, 40</em>(6), 998–1009.</li>
+  <li>Leary, M. R., Tate, E. B., Adams, C. E., Allen, A. B., &amp; Hancock, J. (2007). Self-compassion and reactions to unpleasant self-relevant events: The implications of treating oneself kindly. <em>Journal of Personality and Social Psychology, 92</em>(5), 887–904.</li>
+  <li>Lieberman, M. D., Eisenberger, N. I., Crockett, M. J., Tom, S. M., Pfeifer, J. H., &amp; Way, B. M. (2007). Putting feelings into words: Affect labeling disrupts amygdala activity in response to affective stimuli. <em>Psychological Science, 18</em>(5), 421–428.</li>
+  <li>Locke, E. A., &amp; Latham, G. P. (2002). Building a practically useful theory of goal setting and task motivation: A 35-year odyssey. <em>American Psychologist, 57</em>(9), 705–717.</li>
+  <li>Mazza, N. (2003). <em>Poetry therapy: Theory and practice</em>. Brunner-Routledge.</li>
+  <li>McAdams, D. P., &amp; McLean, K. C. (2013). Narrative identity. <em>Current Directions in Psychological Science, 22</em>(3), 233–238.</li>
+  <li>Neff, K. D. (2003). The development and validation of a scale to measure self-compassion. <em>Self and Identity, 2</em>(3), 223–250.</li>
+  <li>Neff, K. D., &amp; Germer, C. K. (2013). A pilot study and randomized controlled trial of the Mindful Self-Compassion program. <em>Journal of Clinical Psychology, 69</em>(1), 28–44.</li>
+  <li>Oettingen, G., &amp; Gollwitzer, P. M. Work on mental contrasting with implementation intentions (MCII / WOOP). † Specific publication to be selected; see the Oettingen lab publication list at the University of Hamburg.</li>
+  <li>Padesky, C. A. (1983). Seven-column thought record (later published in Greenberger &amp; Padesky, 1995/2016). †</li>
+  <li>Pennebaker, J. W. (1997). Writing about emotional experiences as a therapeutic process. <em>Psychological Science, 8</em>(3), 162–166. †</li>
+  <li>Pennebaker, J. W., Mayne, T. J., &amp; Francis, M. E. (1997). Linguistic predictors of adaptive bereavement. <em>Journal of Personality and Social Psychology, 72</em>(4), 863–871.</li>
+  <li>Ryan, R. M., &amp; Deci, E. L. (2000). Self-determination theory and the facilitation of intrinsic motivation, social development, and well-being. <em>American Psychologist, 55</em>(1), 68–78.</li>
+  <li>Seligman, M. E. P., Steen, T. A., Park, N., &amp; Peterson, C. (2005). Positive psychology progress: Empirical validation of interventions. <em>American Psychologist, 60</em>(5), 410–421. † (check the names and results of the individual exercises)</li>
+  <li>Snyder, C. R. (2002). Hope theory: Rainbows in the mind. <em>Psychological Inquiry, 13</em>(4), 249–275.</li>
+  <li>Sweller, J. (1988). Cognitive load during problem solving: Effects on learning. <em>Cognitive Science, 12</em>(2), 257–285.</li>
+  <li>Wilson, K. G., Sandoz, E. K., Kitchens, J., &amp; Roberts, M. (2010). The Valued Living Questionnaire: Defining and measuring valued action within a behavioral framework. <em>The Psychological Record, 60</em>, 249–272.</li>
+  <li>Wood, D., Bruner, J. S., &amp; Ross, G. (1976). The role of tutoring in problem solving. <em>Journal of Child Psychology and Psychiatry, 17</em>(2), 89–100.</li>
+  <li>Zimmerman, B. J. (2002). Becoming a self-regulated learner: An overview. <em>Theory Into Practice, 41</em>(2), 64–70.</li>
+</ul>
+
+</body>
+</html>

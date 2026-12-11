@@ -15,4 +15,10 @@ if (process.env.DATABASE_URL?.includes('supabase.co')) {
 
 export const pool = new Pool(poolConfig)
 
+// Supabase can close idle connections (restarts, pauses). Without a listener
+// that error crashes the server; the pool replaces the connection on its own.
+pool.on('error', (error) => {
+  console.error('[db] idle connection closed:', error.message)
+})
+
 export const db = drizzle(pool, { schema })

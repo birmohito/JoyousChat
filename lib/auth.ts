@@ -1,3 +1,5 @@
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
 import { cookies } from 'next/headers'
 import { db } from '@/lib/db'
 import { account, session as sessionTable, user } from '@/lib/db/schema'
@@ -6,17 +8,22 @@ import { and, eq, gte } from 'drizzle-orm'
 const SESSION_COOKIE_NAME = 'joyous_chat_session'
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30 // 30 days
 
+const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>
+const KEY_LENGTH = 64
+
+// Stored as "scrypt:<salt hex>:<hash hex>": salted and slow to brute-force, unlike a plain SHA-256.
 async function hashPassword(password: string) {
-  const encoder = new TextEncoder()
-  const data = encoder.encode(password)
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data)
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
+  const salt = randomBytes(16)
+  const hash = await scrypt(password, salt, KEY_LENGTH)
+  return ['scrypt', salt.toString('hex'), hash.toString('hex')].join(':')
 }
 
-async function verifyPassword(password: string, hashed: string) {
-  return (await hashPassword(password)) === hashed
+async function verifyPassword(password: string, stored: string) {
+  const [scheme, saltHex, hashHex] = stored.split(':')
+  if (scheme !== 'scrypt' || !saltHex || !hashHex) return false
+  const expected = Buffer.from(hashHex, 'hex')
+  const actual = await scrypt(password, Buffer.from(saltHex, 'hex'), expected.length)
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
 }
 
 async function getSessionToken() {
@@ -28,36 +35,25 @@ async function getSession() {
   const token = await getSessionToken()
   if (!token) return null
 
-  const sessionResult = await db
-    .select()
-    .from(sessionTable)
-    .where(
-      and(
-        eq(sessionTable.token, token),
-        gte(sessionTable.expiresAt, new Date()),
-      ),
-    )
-    .limit(1)
+  try {
+    const rows = await db
+      .select({ id: user.id, name: user.name, email: user.email })
+      .from(sessionTable)
+      .innerJoin(user, eq(user.id, sessionTable.userId))
+      .where(and(eq(sessionTable.token, token), gte(sessionTable.expiresAt, new Date())))
+      .limit(1)
 
-  const session = sessionResult[0]
-  if (!session) return null
-
-  const userResult = await db
-    .select()
-    .from(user)
-    .where(eq(user.id, session.userId))
-    .limit(1)
-
-  const currentUser = userResult[0]
-  if (!currentUser) return null
-
-  return {
-    user: {
-      id: currentUser.id,
-      name: currentUser.name,
-      email: currentUser.email,
-    },
+    const currentUser = rows[0]
+    return currentUser ? { user: currentUser } : null
+  } catch (error) {
+    // Treat a database outage as "signed out" instead of crashing every page.
+    console.error('[auth] getSession failed:', error instanceof Error ? error.message : error)
+    return null
   }
+}
+
+async function deleteSession(token: string) {
+  await db.delete(sessionTable).where(eq(sessionTable.token, token))
 }
 
 async function createSession(userId: string) {
@@ -74,7 +70,8 @@ async function createSession(userId: string) {
   return token
 }
 
-async function signUpUser(name: string, email: string, password: string) {
+async function signUpUser(name: string, rawEmail: string, password: string) {
+  const email = rawEmail.trim().toLowerCase()
   const existingUser = await db
     .select()
     .from(user)
@@ -109,7 +106,8 @@ async function signUpUser(name: string, email: string, password: string) {
   return { userId, token: await createSession(userId) }
 }
 
-async function signInUser(email: string, password: string) {
+async function signInUser(rawEmail: string, password: string) {
+  const email = rawEmail.trim().toLowerCase()
   const accounts = await db
     .select()
     .from(account)
@@ -138,6 +136,7 @@ export const auth = {
   api: {
     getSession,
   },
+  deleteSession,
   signUpUser,
   signInUser,
 }

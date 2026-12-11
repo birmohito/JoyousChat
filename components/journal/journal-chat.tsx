@@ -1,30 +1,30 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
-import { updateJournalEntry, generateFollowUpPrompt, generateReflectionPrompt, generateEncouragement, type QuestionnaireResponses } from '@/app/actions/journal'
-import { Send, Mic, MicOff, Volume2, VolumeX, BookOpen, ArrowLeft, Sparkles, Heart, LockKeyhole } from 'lucide-react'
+import { addJournalResponse, updateJournalEntry, updateJournalResponse } from '@/app/actions/journal'
+import { ENCOURAGEMENT, isEditable } from '@/lib/journal-companion'
+import { Send, Mic, MicOff, Volume2, VolumeX, BookOpen, ArrowLeft, Sparkles, Heart, LockKeyhole, Pencil } from 'lucide-react'
 import AccessibilityMenu from '@/components/accessibility/accessibility-menu'
+
+interface JournalResponse {
+  id: string
+  body: string
+  createdAt: Date | string
+}
 
 interface Entry {
   id: string
   title: string
   prompt: string
-  response: string
   createdAt: Date
-}
-
-interface Message {
-  role: 'ai' | 'user' | 'encouragement'
-  content: string
+  responses: JournalResponse[]
 }
 
 interface Props {
   entry: Entry
   userName: string
-  questionnaireContext: QuestionnaireResponses
 }
-
 
 /** Returns true if the entry was created on today's calendar date (in local time) */
 function isSameDay(date: Date): boolean {
@@ -37,38 +37,37 @@ function isSameDay(date: Date): boolean {
   )
 }
 
-/** Returns true if the entry was created at least one full calendar day ago */
-function isOlderThanToday(date: Date): boolean {
-  return !isSameDay(date)
-}
+const LOCKED_HINT = 'Responses can be edited for 24 hours after you write them.'
 
-export default function JournalChat({ entry, userName, questionnaireContext }: Props) {
+export default function JournalChat({ entry, userName }: Props) {
   const createdAt = new Date(entry.createdAt)
   const isToday = isSameDay(createdAt)
-  const isPastEntry = isOlderThanToday(createdAt)
 
-  const [messages, setMessages] = useState<Message[]>([
-    { role: 'ai', content: entry.prompt },
-    ...(entry.response ? [{ role: 'user' as const, content: entry.response }] : []),
-  ])
+  const [responses, setResponses] = useState<JournalResponse[]>(entry.responses)
   const [input, setInput] = useState('')
   const [listening, setListening] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [loadingFollowUp, setLoadingFollowUp] = useState(false)
-  const [loadingReflect, setLoadingReflect] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [title, setTitle] = useState(entry.title)
   const [editingTitle, setEditingTitle] = useState(false)
-  const [hasReflected, setHasReflected] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  // Re-checked every minute so a pencil greys out on its own once 24 hours pass.
+  const [now, setNow] = useState(() => Date.now())
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const recognitionRef = useRef<any>(null)
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Scroll to bottom on new messages
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // Scroll to bottom when a response is added
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [responses.length])
 
   // Auto-resize textarea
   useEffect(() => {
@@ -78,87 +77,53 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
     }
   }, [input])
 
-  const saveResponse = useCallback(async (fullResponse: string, currentTitle: string) => {
+  async function handleSend() {
+    const text = input.trim()
+    if (!text || !isToday || saving) return
+
     setSaving(true)
+    setError(null)
     try {
-      await updateJournalEntry(entry.id, { response: fullResponse, title: currentTitle })
+      const saved = await addJournalResponse(entry.id, text)
+      setResponses(prev => [...prev, saved])
+      setInput('')
+    } catch {
+      setError('Your response could not be saved. Please try again.')
     } finally {
       setSaving(false)
     }
-  }, [entry.id])
-
-  async function handleSend() {
-    const text = input.trim()
-    if (!text || !isToday) return
-
-    const userMsg: Message = { role: 'user', content: text }
-    const withUser = [...messages, userMsg]
-    setMessages(withUser)
-    setInput('')
-
-    const allUserText = withUser
-      .filter(m => m.role === 'user')
-      .map(m => m.content)
-      .join('\n\n')
-
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(() => saveResponse(allUserText, title), 1500)
-
-    // Generate encouragement + follow-up in parallel
-    setLoadingFollowUp(true)
-    try {
-      const [encouragement, followUp] = await Promise.all([
-        generateEncouragement(text, questionnaireContext),
-        generateFollowUpPrompt(text, questionnaireContext),
-      ])
-      setMessages(prev => [
-        ...prev,
-        { role: 'encouragement', content: encouragement },
-        { role: 'ai', content: followUp },
-      ])
-    } finally {
-      setLoadingFollowUp(false)
-    }
   }
 
-  async function handleReflect() {
-    if (hasReflected || loadingReflect) return
-    setLoadingReflect(true)
-    try {
-      const originalText = messages
-        .filter(m => m.role === 'user')
-        .map(m => m.content)
-        .join('\n\n')
-      const reflectionPrompt = await generateReflectionPrompt(originalText || entry.prompt, questionnaireContext)
-      setMessages(prev => [...prev, { role: 'ai', content: reflectionPrompt }])
-      setHasReflected(true)
-    } finally {
-      setLoadingReflect(false)
-    }
+  function startEditing(response: JournalResponse) {
+    if (!isEditable(response.createdAt, now)) return
+    setEditingId(response.id)
+    setEditDraft(response.body)
+    setError(null)
   }
 
-  async function handleReflectSend() {
-    const text = input.trim()
-    if (!text) return
+  async function saveEdit() {
+    const text = editDraft.trim()
+    if (!editingId || !text) return
 
-    const userMsg: Message = { role: 'user', content: text }
-    const withUser = [...messages, userMsg]
-    setMessages(withUser)
-    setInput('')
-
-    setLoadingFollowUp(true)
+    setSaving(true)
+    setError(null)
     try {
-      const [encouragement, followUp] = await Promise.all([
-        generateEncouragement(text, questionnaireContext),
-        generateFollowUpPrompt(text, questionnaireContext),
-      ])
-      setMessages(prev => [
-        ...prev,
-        { role: 'encouragement', content: encouragement },
-        { role: 'ai', content: followUp },
-      ])
+      const result = await updateJournalResponse(editingId, text)
+      if ('ok' in result) {
+        setResponses(prev => prev.map(r => (r.id === editingId ? { ...r, body: text } : r)))
+        setEditingId(null)
+      } else if (result.error === 'locked') {
+        // The server's clock says the 24 hours are up: close the editor and lock the pencil.
+        setError(LOCKED_HINT)
+        setEditingId(null)
+        setResponses(prev => prev.map(r => (r.id === editingId ? { ...r, createdAt: new Date(0) } : r)))
+      } else {
+        setError('Your edit could not be saved. Please try again.')
+      }
+    } catch {
+      setError('Your edit could not be saved. Please try again.')
     } finally {
-      setLoadingFollowUp(false)
+      setSaving(false)
     }
   }
 
@@ -170,11 +135,7 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      if (isPastEntry && hasReflected) {
-        handleReflectSend()
-      } else if (isToday) {
-        handleSend()
-      }
+      handleSend()
     }
   }
 
@@ -222,19 +183,12 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
     window.speechSynthesis.speak(utterance)
   }
 
-  function handleSpeakPrompt() {
-    speakText(entry.prompt)
-  }
-
-  const canSend = isToday || (isPastEntry && hasReflected)
-  const showReflectButton = isPastEntry && !hasReflected
-
   const formattedDate = createdAt.toLocaleDateString('en-GB', {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   })
 
   return (
-    <div className="flex h-screen flex-col bg-[--chat-bg]">
+    <div className="flex h-screen flex-col bg-(--chat-bg)">
       {/* Header */}
       <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-3 shadow-sm">
         <Link
@@ -283,114 +237,130 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
         </div>
       </header>
 
-      {/* Locked banner for past entries */}
-      {isPastEntry && (
+      {/* Banner for past entries */}
+      {!isToday && (
         <div
           className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800"
           role="status"
-          aria-label="This entry is from a past day and cannot be edited"
         >
           <LockKeyhole className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>
-            This entry is from <strong>{formattedDate}</strong> and is now read-only.
-            {!hasReflected && ' Use the Reflect button to add new thoughts.'}
+            This entry is from <strong>{formattedDate}</strong>. New responses can only be added on the day of the entry. {LOCKED_HINT}
           </span>
         </div>
       )}
 
-      {/* Messages */}
+      {/* Prompt and responses */}
       <main
         id="main-content"
         className="flex-1 overflow-y-auto px-4 py-6"
-        aria-label="Journal conversation"
-        aria-live="polite"
+        aria-label="Journal entry"
       >
         <div className="mx-auto max-w-2xl space-y-4">
-          {messages.map((msg, i) => {
-            if (msg.role === 'encouragement') {
-              return (
-                <div key={i} className="flex justify-center" aria-live="polite">
-                  <div className="flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-4 py-2 text-xs text-primary/80 italic max-w-[85%] text-center">
-                    <Heart className="h-3 w-3 shrink-0 text-primary/60" aria-hidden="true" />
-                    <span role="note" aria-label="Words of encouragement">{msg.content}</span>
-                  </div>
-                </div>
-              )
-            }
+          {/* Prompt of the day */}
+          <div className="flex justify-start">
+            <div className="mr-2 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10" aria-hidden="true">
+              <Sparkles className="h-4 w-4 text-primary" />
+            </div>
+            <div
+              className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-(--bubble-ai) px-4 py-3 text-sm leading-relaxed text-(--bubble-ai-text)"
+              role="article"
+              aria-label="Journaling prompt"
+            >
+              {entry.prompt}
+            </div>
+          </div>
+
+          {responses.map((response, i) => {
+            const editable = isEditable(response.createdAt, now)
+            const isEditing = editingId === response.id
 
             return (
-              <div
-                key={i}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                {msg.role === 'ai' && (
-                  <div className="mr-2 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10" aria-hidden="true">
-                    <Sparkles className="h-4 w-4 text-primary" />
+              <div key={response.id} className="space-y-4">
+                <div className="flex justify-end">
+                  <div className="flex max-w-[80%] flex-col items-end gap-1">
+                    {isEditing ? (
+                      <div className="w-full min-w-[16rem] rounded-2xl rounded-br-sm border-2 border-primary bg-background p-2">
+                        <label htmlFor={`edit-${response.id}`} className="sr-only">Edit your response</label>
+                        <textarea
+                          id={`edit-${response.id}`}
+                          value={editDraft}
+                          onChange={e => setEditDraft(e.target.value)}
+                          rows={4}
+                          autoFocus
+                          className="w-full resize-y bg-transparent px-2 py-1 text-sm leading-relaxed text-foreground focus:outline-none"
+                        />
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="rounded-lg px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={saveEdit}
+                            disabled={!editDraft.trim() || saving}
+                            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40 focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        className="whitespace-pre-wrap rounded-2xl rounded-br-sm bg-(--bubble-user) px-4 py-3 text-sm leading-relaxed text-(--bubble-user-text)"
+                        aria-label="Your response"
+                      >
+                        {response.body}
+                      </div>
+                    )}
+
+                    {!isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => startEditing(response)}
+                        disabled={!editable}
+                        title={editable ? 'Edit this response' : LOCKED_HINT}
+                        aria-label={editable ? 'Edit this response' : `Editing locked. ${LOCKED_HINT}`}
+                        className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-primary focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-muted-foreground"
+                      >
+                        {editable
+                          ? <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          : <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {editable ? 'Edit' : 'Locked'}
+                      </button>
+                    )}
                   </div>
-                )}
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                    msg.role === 'user'
-                      ? 'rounded-br-sm bg-[--bubble-user] text-[--bubble-user-text]'
-                      : 'rounded-bl-sm bg-[--bubble-ai] text-[--bubble-ai-text]'
-                  }`}
-                  role={msg.role === 'ai' ? 'article' : undefined}
-                  aria-label={msg.role === 'ai' ? 'Journaling prompt' : 'Your response'}
-                >
-                  {msg.content}
-                </div>
-                {msg.role === 'user' && (
                   <div className="ml-2 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs font-bold text-primary" aria-hidden="true">
                     {userName.charAt(0).toUpperCase()}
+                  </div>
+                </div>
+
+                {/* Fixed encouragement, shown once after the first response only */}
+                {i === 0 && (
+                  <div className="flex justify-center">
+                    <div className="flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-4 py-2 text-xs text-primary/80 italic max-w-[85%] text-center">
+                      <Heart className="h-3 w-3 shrink-0 text-primary/60" aria-hidden="true" />
+                      <span role="note" aria-label="Words of encouragement">{ENCOURAGEMENT}</span>
+                    </div>
                   </div>
                 )}
               </div>
             )
           })}
 
-          {/* Loading indicator */}
-          {(loadingFollowUp || loadingReflect) && (
-            <div className="flex justify-start" aria-live="polite" aria-label="Generating response">
-              <div className="mr-2 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10" aria-hidden="true">
-                <Sparkles className="h-4 w-4 text-primary" />
-              </div>
-              <div className="rounded-2xl rounded-bl-sm bg-[--bubble-ai] px-4 py-3">
-                <div className="flex gap-1" aria-hidden="true">
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: '0ms' }} />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: '150ms' }} />
-                  <span className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: '300ms' }} />
-                </div>
-              </div>
-            </div>
+          {error && (
+            <p role="alert" className="text-center text-xs text-destructive">{error}</p>
           )}
 
           <div ref={bottomRef} aria-hidden="true" />
         </div>
       </main>
 
-      {/* Reflect CTA for past entries — shown before reflecting */}
-      {showReflectButton && (
-        <div className="border-t border-border bg-card px-4 py-4">
-          <div className="mx-auto max-w-2xl text-center">
-            <p className="mb-3 text-sm text-muted-foreground">
-              Re-reading this entry? Take a moment to reflect on how you feel now.
-            </p>
-            <button
-              type="button"
-              onClick={handleReflect}
-              disabled={loadingReflect}
-              className="inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3 text-sm font-semibold text-accent-foreground transition-colors hover:opacity-90 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 disabled:cursor-not-allowed"
-              aria-busy={loadingReflect}
-            >
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-              {loadingReflect ? 'Preparing reflection…' : 'Reflect on this entry'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Input area — shown only when editing is allowed */}
-      {canSend && (
+      {/* Input area: responses can only be added on the day of the entry */}
+      {isToday && (
         <footer className="border-t border-border bg-card px-4 py-4">
           <div className="mx-auto max-w-2xl">
             <div
@@ -407,7 +377,7 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={hasReflected ? 'Share your reflection…' : 'Write your thoughts here… (Enter to send, Shift+Enter for new line)'}
+                placeholder="Write your thoughts here… (Enter to send, Shift+Enter for new line)"
                 rows={1}
                 className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none leading-relaxed max-h-40"
                 aria-multiline="true"
@@ -433,7 +403,7 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
 
               <button
                 type="button"
-                onClick={handleSpeakPrompt}
+                onClick={() => speakText(entry.prompt)}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary ${
                   speaking
                     ? 'bg-primary text-primary-foreground'
@@ -449,8 +419,8 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
 
               <button
                 type="button"
-                onClick={isPastEntry ? handleReflectSend : handleSend}
-                disabled={!input.trim() || loadingFollowUp}
+                onClick={handleSend}
+                disabled={!input.trim() || saving}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 disabled:cursor-not-allowed"
                 aria-label="Send journal response"
               >
@@ -459,9 +429,7 @@ export default function JournalChat({ entry, userName, questionnaireContext }: P
             </div>
 
             <p className="mt-2 text-center text-xs text-muted-foreground">
-              {isToday
-                ? 'Your entries are saved automatically. Voice-to-text available for accessibility.'
-                : 'Reflections on past entries are not saved — they are for your present-moment awareness.'}
+              Each response is saved when you send it. {LOCKED_HINT}
             </p>
           </div>
         </footer>

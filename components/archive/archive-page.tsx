@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { getJournalEntries, createJournalEntry, deleteJournalEntry, getQuestionnaireResponses } from '@/app/actions/journal'
+import { getJournalEntries, startTodaysEntry, startFreeWrite, deleteJournalEntry, getPlanProgress, skipPlanCheckin } from '@/app/actions/journal'
 import { BookOpen, Plus, Search, Calendar, FileText, ChevronRight, LogOut, X, Trash2, AlertTriangle } from 'lucide-react'
 import { signOut } from '@/lib/auth-client'
 import AccessibilityMenu from '@/components/accessibility/accessibility-menu'
@@ -52,10 +52,11 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [error, setError] = useState('')
-  const [showRetakePopup, setShowRetakePopup] = useState(false)
+  const [progress, setProgress] = useState<{ delivered: number; total: number; checkinDue: boolean } | null>(null)
 
-  function dismissRetakePopup() {
-    setShowRetakePopup(false)
+  async function handleSkipCheckin() {
+    setProgress(prev => (prev ? { ...prev, checkinDue: false } : prev))
+    await skipPlanCheckin()
   }
 
   function handleSearch(value: string) {
@@ -79,18 +80,21 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
     setCreating(true)
     setError('')
     try {
-      const title = `Entry — ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`
-      const prompt = "What is on your mind today? Take a moment to pause, breathe, and write whatever feels present for you right now."
-      const localDate = new Date().toLocaleDateString('en-CA')
-      const entryId = await createJournalEntry({ title, prompt, response: '', localDate })
-      router.push(`/journal/${entryId}`)
-    } catch (error: unknown) {
-      setCreating(false)
-      if (error instanceof Error) {
-        setError(error.message)
-      } else {
-        setError('Unable to create a new entry. Please try again.')
+      // Today's prompt is written by Claude from the person's latest questionnaire answers.
+      const result = await startTodaysEntry(new Date().toLocaleDateString('en-CA'))
+      if ('id' in result) {
+        router.push(`/journal/${result.id}`)
+        return
       }
+      if (result.error === 'no_questionnaire') {
+        router.push('/questionnaire')
+        return
+      }
+      setCreating(false)
+      setError("We couldn't write today's prompt just now. Please try again in a moment.")
+    } catch {
+      setCreating(false)
+      setError('Unable to create a new entry. Please try again.')
     }
   }
 
@@ -114,18 +118,11 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
     setCreating(true)
     setError('')
     try {
-      const title = `Free Write — ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`
-      const prompt = 'Free write: choose your own topic today and follow your thoughts wherever they go. There is no right answer.'
-      const localDate = new Date().toLocaleDateString('en-CA')
-      const entryId = await createJournalEntry({ title, prompt, response: '', localDate })
+      const entryId = await startFreeWrite(new Date().toLocaleDateString('en-CA'))
       router.push(`/journal/${entryId}`)
-    } catch (error: unknown) {
+    } catch {
       setCreating(false)
-      if (error instanceof Error) {
-        setError(error.message)
-      } else {
-        setError('Unable to start a free-write entry. Please try again.')
-      }
+      setError('Unable to start a free-write entry. Please try again.')
     }
   }
 
@@ -137,28 +134,9 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
 
   useEffect(() => {
     let isMounted = true
-
-    async function checkQuestionnaire() {
-      try {
-        const response = await getQuestionnaireResponses()
-        if (!response || !('completedAt' in response) || !isMounted) return
-
-        const last = new Date(response.completedAt)
-        const now = new Date()
-        const currentKey = `joyous-retake-${now.getFullYear()}-${now.getMonth() + 1}`
-
-        if (
-          (last.getFullYear() < now.getFullYear() || last.getMonth() < now.getMonth()) &&
-          !localStorage.getItem(currentKey)
-        ) {
-          setShowRetakePopup(true)
-        }
-      } catch {
-        // ignore questionnaire check failure
-      }
-    }
-
-    checkQuestionnaire()
+    getPlanProgress()
+      .then(result => { if (isMounted) setProgress(result) })
+      .catch(() => {})
     return () => {
       isMounted = false
     }
@@ -273,29 +251,34 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
           </div>
 
           {/* Entries list */}
-          {showRetakePopup && (
-            <div className="mb-6 rounded-2xl border border-border bg-amber-50 px-5 py-4 text-sm text-amber-900 shadow-sm">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="font-semibold text-foreground">Monthly check-in available</p>
+          {progress && progress.delivered > 0 && (
+            <p className="mb-4 text-xs text-muted-foreground" aria-live="polite">
+              {progress.delivered} of {progress.total} prompts in your plan so far
+            </p>
+          )}
+          {progress?.checkinDue && (
+            <div className="mb-6 rounded-2xl border border-border bg-amber-50 px-5 py-4 text-sm text-amber-900 shadow-sm" role="region" aria-label="30-day check-in">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-foreground">It&apos;s been 30 days. How is it going?</p>
                   <p className="mt-1 text-muted-foreground">
-                    It’s been a month since you last updated your preferences. Retaking the questionnaire helps the app keep your prompts aligned with your current goals.
+                    Take two minutes to tell us how the prompts feel and whether your focus or rhythm has changed. The rest of your prompts will follow your answers.
                   </p>
                 </div>
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => { dismissRetakePopup(); router.push('/questionnaire') }}
+                    onClick={() => router.push('/questionnaire?checkin=1')}
                     className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary"
                   >
-                    Retake now
+                    Check in
                   </button>
                   <button
                     type="button"
-                    onClick={dismissRetakePopup}
+                    onClick={handleSkipCheckin}
                     className="rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary"
                   >
-                    Dismiss
+                    Skip
                   </button>
                 </div>
               </div>

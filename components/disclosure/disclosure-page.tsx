@@ -106,10 +106,10 @@ export default function DisclosurePage({ userName }: Props) {
             Your data is used solely to provide and improve the journaling service — including generating personalised prompts and maintaining your journal archive. We do not sell, share, or lease your personal information to third parties.</p>
 
             <p><strong>3. Data Storage</strong><br />
-            Your data is stored securely on Neon PostgreSQL servers with encryption at rest and in transit. Sessions are managed via Better Auth with secure, HTTP-only cookies.</p>
+            Your data is stored on Supabase PostgreSQL servers with encryption at rest and in transit. Passwords are salted and hashed, and sessions use secure, HTTP-only cookies.</p>
 
             <p><strong>4. AI Processing</strong><br />
-            To generate personalised prompts, anonymised portions of your questionnaire responses may be processed via the OpenAI API. Journal entry content is not sent to AI services unless you explicitly request AI follow-up prompts.</p>
+            Prompts are generated with Anthropic&apos;s Claude API. Only your questionnaire answers are sent to create your journaling prompts, never your name or email. <strong>Your journal entries are never sent to, read by, or answered by any AI.</strong> The encouragement and follow-up questions you see in an entry are written in advance and do not depend on what you write.</p>
 
             <p><strong>5. Your Rights</strong><br />
             You have the right to access, correct, or delete your personal data at any time. Contact us through the app settings to exercise these rights.</p>
@@ -139,9 +139,9 @@ export default function DisclosurePage({ userName }: Props) {
             <p><strong>What we collect and why:</strong></p>
             <ul className="list-disc pl-5 space-y-1">
               <li><strong>Name & Email</strong> — to identify your account and personalise your experience.</li>
-              <li><strong>Journaling questionnaire responses</strong> — your experience level, focus areas, and goals, used to tailor prompts to what you're hoping to get out of journaling.</li>
+              <li><strong>Journaling questionnaire responses</strong> — your experience level, focus areas, goals, and journaling rhythm (including the daily moment you anchor journaling to and your optional fallback plan), used to tailor prompts and reminders to you.</li>
               <li><strong>Journal entries</strong> — stored securely so you can revisit, search, and reflect on your growth over time.</li>
-              <li><strong>Device/session metadata</strong> — IP address and user agent, collected by Better Auth for security purposes only.</li>
+              <li><strong>Device/session metadata</strong> — IP address and user agent, collected for security purposes only.</li>
             </ul>
 
             <p><strong>Legal basis for processing:</strong><br />
@@ -149,9 +149,9 @@ export default function DisclosurePage({ userName }: Props) {
 
             <p><strong>Third-party processors:</strong></p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>Neon Inc. (database hosting)</li>
+              <li>Supabase Inc. (database hosting)</li>
               <li>Vercel Inc. (application hosting)</li>
-              <li>OpenAI (AI prompt generation — anonymised data only)</li>
+              <li>Anthropic PBC (AI prompt generation from questionnaire answers only; journal entries are never shared)</li>
             </ul>
 
             <p><strong>Data minimisation:</strong><br />
@@ -177,7 +177,7 @@ export default function DisclosurePage({ userName }: Props) {
               <div>
                 <h2 className="text-base font-semibold text-foreground mb-1">What happens next</h2>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  After agreeing, you will complete a brief <strong className="text-foreground">journaling preferences questionnaire</strong> (10 - 15 minutes). Your answers help our AI understand your journaling experience, focus areas, and goals — so every prompt feels written just for you. Your responses are stored privately and you can retake the questionnaire at any time.
+                  After agreeing, you will complete a brief <strong className="text-foreground">journaling preferences questionnaire</strong> (about 5 minutes). Your answers help our AI understand your journaling experience, focus areas, goals, and rhythm — so every prompt feels written just for you. Your responses are stored privately and you can retake the questionnaire at any time.
                 </p>
               </div>
             </div>
