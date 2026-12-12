@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { getJournalEntries, startTodaysEntry, startFreeWrite, deleteJournalEntry, getPlanProgress, skipPlanCheckin } from '@/app/actions/journal'
+import { getJournalEntries, startTodaysEntry, deleteJournalEntry, getPlanProgress, skipPlanCheckin } from '@/app/actions/journal'
 import { BookOpen, Plus, Search, Calendar, FileText, ChevronRight, LogOut, X, Trash2, AlertTriangle } from 'lucide-react'
 import { signOut } from '@/lib/auth-client'
 import AccessibilityMenu from '@/components/accessibility/accessibility-menu'
@@ -71,7 +71,7 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
     handleSearch('')
   }
 
-  async function handleNewEntry() {
+  async function openTodaysEntry() {
     if (todayEntry) {
       router.push(`/journal/${todayEntry.id}`)
       return
@@ -94,7 +94,7 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
       setError("We couldn't write today's prompt just now. Please try again in a moment.")
     } catch {
       setCreating(false)
-      setError('Unable to create a new entry. Please try again.')
+      setError("We couldn't open today's prompt. Please try again.")
     }
   }
 
@@ -106,23 +106,6 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
     } finally {
       setDeleting(false)
       setConfirmDeleteId(null)
-    }
-  }
-
-  async function handleFreeWrite() {
-    if (todayEntry) {
-      router.push(`/journal/${todayEntry.id}`)
-      return
-    }
-
-    setCreating(true)
-    setError('')
-    try {
-      const entryId = await startFreeWrite(new Date().toLocaleDateString('en-CA'))
-      router.push(`/journal/${entryId}`)
-    } catch {
-      setCreating(false)
-      setError('Unable to start a free-write entry. Please try again.')
     }
   }
 
@@ -143,9 +126,11 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
   }, [])
 
   const todayEntry = entries.find(entry => isSameLocalDate(new Date(entry.createdAt), new Date()))
-  const todayMessage = todayEntry
-    ? 'You already have an entry for today — click here to continue writing or reflect on it.'
-    : 'You can write one entry today. Free-write is also available.'
+  const todayMessage = creating
+    ? "Opening today's prompt…"
+    : todayEntry
+      ? 'You already have an entry for today — click here to continue writing or reflect on it.'
+      : "Today's prompt is ready for you — click here to start writing."
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -175,49 +160,28 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
 
       <main id="main-content" className="flex-1 px-4 py-8">
         <div className="mx-auto max-w-2xl">
-          {/* Page title + new entry */}
+          {/* Page title + today's entry */}
           <div className="mb-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-bold text-foreground">Your Journal</h2>
-                <p className="text-sm text-muted-foreground">
-                  {entries.length === 0 && !search
-                    ? 'No entries yet'
-                    : `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleNewEntry}
-                disabled={creating}
-                className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-primary disabled:opacity-60 disabled:cursor-not-allowed"
-                aria-busy={creating}
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                {creating ? 'Creating…' : 'New Entry'}
-              </button>
+            <div>
+              <h2 className="text-xl font-bold text-foreground">Your Journal</h2>
+              <p className="text-sm text-muted-foreground">
+                {entries.length === 0 && !search
+                  ? 'No entries yet'
+                  : `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`}
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => todayEntry && router.push(`/journal/${todayEntry.id}`)}
-              className={`w-full rounded-2xl border border-border bg-card px-4 py-3 text-left text-sm text-muted-foreground transition-colors ${
-                todayEntry ? 'cursor-pointer hover:border-primary hover:text-primary' : ''
-              }`}
-              aria-label={todayEntry ? 'Continue today entry' : undefined}
-              disabled={!todayEntry}
+              onClick={openTodaysEntry}
+              disabled={creating}
+              aria-busy={creating}
+              className="w-full cursor-pointer rounded-2xl border border-border bg-card px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-primary disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {todayMessage}
             </button>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={handleFreeWrite}
-                disabled={creating}
-                className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold text-foreground transition-colors hover:border-primary hover:text-primary focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-primary disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                Free Write
-              </button>
-            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">{error}</p>
+            )}
           </div>
 
           {/* Search */}
@@ -300,7 +264,7 @@ export default function ArchivePage({ initialEntries, userName }: Props) {
               {!search && (
                 <button
                   type="button"
-                  onClick={handleNewEntry}
+                  onClick={openTodaysEntry}
                   disabled={creating}
                   className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline focus-visible:outline-3 focus-visible:outline-primary disabled:opacity-60"
                 >

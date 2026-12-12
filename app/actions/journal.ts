@@ -47,9 +47,6 @@ const DEMO_QUESTIONNAIRE_RESPONSES: { responses: QuestionnaireResponses } = {
   },
 }
 
-const FREE_WRITE_PROMPT =
-  'Free write: choose your own topic today and follow your thoughts wherever they go. There is no right answer.'
-
 type DemoEntry = { id: string; title: string; prompt: string; localDate: string; createdAt: string }
 
 async function getUserId() {
@@ -253,42 +250,6 @@ export async function startTodaysEntry(
   after(() => writeAhead(planId))
   revalidatePath('/archive')
   return { id }
-}
-
-/** Opens today's entry, creating a free-write entry (fixed prompt, chosen by the person) if needed. */
-export async function startFreeWrite(localDate: string) {
-  const userId = await getUserId()
-
-  if (!userId) {
-    const entry: DemoEntry = {
-      id: `demo-${crypto.randomUUID()}`,
-      title: entryTitle('Free Write'),
-      prompt: FREE_WRITE_PROMPT,
-      localDate,
-      createdAt: new Date().toISOString(),
-    }
-    ;(await cookies()).set(DEMO_COOKIE, JSON.stringify(entry), {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 60 * 60 * 24,
-    })
-    return entry.id
-  }
-
-  const existing = await findEntryForDay(userId, localDate)
-  if (existing) return existing
-
-  const id = crypto.randomUUID()
-  await db.insert(journalEntries).values({
-    id,
-    userId,
-    title: entryTitle('Free Write'),
-    prompt: FREE_WRITE_PROMPT,
-    localDate,
-  })
-  revalidatePath('/archive')
-  return id
 }
 
 export async function updateJournalEntry(id: string, data: { title: string }) {
